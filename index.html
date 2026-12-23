@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrackDossier – SafeProcure</title>
+<style>
+  :root { --txt:#171717; --muted:#525252; --bord:#e5e5e5; --fond:#fff; --accent:#171717; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,sans-serif; color:var(--txt); background:#fafafa; line-height:1.5; }
+  main { max-width:48rem; margin:0 auto; padding:1rem; }
+  h1 { font-size:1.6rem; margin:.5rem 0; } h2 { font-size:1.15rem; margin:1.5rem 0 .5rem; }
+  a { color:inherit; }
+  .carte { background:var(--fond); border:1px solid var(--bord); border-radius:.5rem; padding:1rem; margin-top:1rem; }
+  .etiquette { display:inline-block; border-radius:9999px; padding:2px 10px; font-size:.75rem; font-weight:600; }
+  .champ { width:100%; padding:.55rem .7rem; border:1px solid #d4d4d4; border-radius:.375rem; font-size:1rem; margin-top:.25rem; }
+  label { font-size:.875rem; font-weight:500; display:block; margin-top:.75rem; }
+  .btn { display:inline-block; background:var(--accent); color:#fff; border:0; border-radius:.375rem; padding:.6rem 1rem; font-weight:600; font-size:.9rem; cursor:pointer; margin-top:.75rem; text-decoration:none; }
+  .btn-second { background:#fff; color:var(--txt); border:1px solid var(--accent); }
+  .grille { display:grid; gap:.75rem; }
+  @media (min-width:640px){ .grille-2 { grid-template-columns:1fr 1fr; } .grille-3 { grid-template-columns:1fr 1fr 1fr; } }
+  .alerte { border:1px solid; border-radius:.375rem; padding:.75rem; font-size:.875rem; margin-top:1rem; }
+  .alerte-rouge { border-color:#fecaca; background:#fef2f2; color:#991b1b; }
+  .alerte-ambre { border-color:#fde68a; background:#fffbeb; color:#92400e; }
+  .alerte-vert { border-color:#bbf7d0; background:#f0fdf4; color:#166534; }
+  .petit { font-size:.8rem; color:var(--muted); }
+  .mono { font-family:ui-monospace,monospace; }
+  table { width:100%; border-collapse:collapse; font-size:.875rem; }
+  th,td { text-align:left; padding:.4rem .5rem; border-bottom:1px solid var(--bord); }
+  nav { display:flex; flex-wrap:wrap; gap:1rem; padding:.75rem 0; border-bottom:1px solid var(--bord); background:#fff; }
+  nav a { text-decoration:none; font-size:.9rem; color:var(--muted); }
+  nav a.actif { color:var(--txt); font-weight:700; }
+  .barre { display:flex; gap:.5rem; flex-wrap:wrap; }
+  .barre > * { flex:1 1 10rem; }
+  canvas.qr { image-rendering:pixelated; border:1px solid var(--bord); }
+  ul.propre { list-style:none; padding:0; margin:0; }
+  ul.propre li { padding:.5rem 0; border-bottom:1px solid var(--bord); }
+  @media print {
+    nav, .sans-impression { display:none !important; }
+    body { background:#fff; } main { max-width:none; padding:0; }
+    .carte { border:0; margin:0; }
+  }
+</style>
+</head>
+<body>
+<nav class="sans-impression">
+  <a href="#accueil" data-lien="accueil">Accueil</a>
+  <a href="#suivi" data-lien="suivi">Suivre mon dossier</a>
+  <a href="#admin" data-lien="admin">Espace structure</a>
+  <a href="#safeprocure" data-lien="safeprocure">SafeProcure</a>
+</nav>
+<main id="contenu"></main>
+
+<script>
+"use strict";
+/* ============================================================
+   TrackDossier – SafeProcure : démonstration autonome.
+   Données 100 % fictives, en mémoire, rien n'est envoyé.
+   ============================================================ */
+
+/* ---------- Données fictives ---------- */
+const STRUCTURE = { nom:"Direction fictive des affaires administratives" };
+const SERVICES = [
+  { id:"s1", nom:"Accueil", contact_tel:"+229 21 00 00 00", contact_email:"accueil@fictif.bj" },
+  { id:"s2", nom:"Service technique", contact_tel:"+229 21 00 00 01", contact_email:"technique@fictif.bj" },
+  { id:"s3", nom:"Service juridique", contact_tel:"+229 21 00 00 02", contact_email:"juridique@fictif.bj" },
+];
+
+const STATUTS = ["recu","en_cours","en_attente_pieces","transmis","traite","refuse","retire"];
+const STATUT_LABEL = { recu:"Reçu", en_cours:"En cours", en_attente_pieces:"En attente de pièces",
+  transmis:"Transmis", traite:"Traité", refuse:"Refusé", retire:"Retiré" };
+const STATUT_CLASSE = { recu:"background:#f5f5f5;color:#525252", en_cours:"background:#eff6ff;color:#1e40af",
+  en_attente_pieces:"background:#fffbeb;color:#92400e", transmis:"background:#eef2ff;color:#3730a3",
+  traite:"background:#f0fdf4;color:#166534", refuse:"background:#fef2f2;color:#991b1b",
+  retire:"background:#e5e5e5;color:#404040" };
+const CLOS = ["traite","refuse","retire"];
+
+let compteur = 1;
+function nouvelleReference(){ return "TD-2026-" + String(compteur++).padStart(5,"0"); }
+function nouveauJeton(){
+  const t = new Uint8Array(24); crypto.getRandomValues(t);
+  return btoa(String.fromCharCode(...t)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=/g,"");
+}
+function maintenant(){ return new Date().toISOString(); }
+
+/* Dossiers fictifs. notes_internes ne sort JAMAIS de la partie admin. */
+const dossiers = [
+  { id:"d1", reference:"TD-2026-00001", jeton:"jeton-fictif-demonstration-abcdef01",
+    titre:"Demande d'attestation de résidence", type:"Attestation",
+    deposant_nom:"Déposant fictif A", deposant_tel:"+229 97 00 00 01",
+    statut:"en_cours", service:"s2", echeance:"2027-01-15", notes_internes:"Note interne fictive : dossier complet.",
+    pieces:[{libelle:"Pièce d'identité",fournie:true,observation:""},
+            {libelle:"Justificatif de domicile",fournie:true,observation:"Copie lisible"}],
+    historique:[{statut:"recu",date:"2026-12-20T09:00:00Z"},{statut:"en_cours",date:"2026-12-21T10:30:00Z"}],
+    transmissions:[], cree:"2026-12-20T09:00:00Z" },
+  { id:"d2", reference:"TD-2026-00002", jeton:"jeton-fictif-demonstration-abcdef02",
+    titre:"Réclamation voierie quartier Zogbo", type:"Réclamation",
+    deposant_nom:"Déposant fictif B", deposant_tel:"+229 97 00 00 02",
+    statut:"en_attente_pieces", service:"s1", echeance:"2026-12-15", notes_internes:"Relance faite.",
+    pieces:[{libelle:"Description du problème",fournie:true,observation:""},
+            {libelle:"Photos du site",fournie:false,observation:"À fournir"}],
+    historique:[{statut:"recu",date:"2026-12-10T08:00:00Z"},{statut:"en_attente_pieces",date:"2026-12-12T14:00:00Z"}],
+    transmissions:[], cree:"2026-12-10T08:00:00Z" },
+];
+compteur = dossiers.length + 1;
+
+const audit = [
+  { date:"2026-12-20T09:00:00Z", action:"creation_dossier", detail:"TD-2026-00001" },
+  { date:"2026-12-21T10:30:00Z", action:"changement_statut", detail:"TD-2026-00001 → en_cours" },
+  { date:"2026-12-10T08:00:00Z", action:"creation_dossier", detail:"TD-2026-00002" },
+];
+
+/* SafeProcure : dossiers d'appels à projets fictifs */
+const appels = [
+  { id:"a1", intitule:"Appel à projets fictif — Appui aux PME (démo)", echeance:"2027-02-28",
+    pieces:[
+      {libelle:"Statuts de l'entreprise",fourni:true},{libelle:"Registre de commerce",fourni:true},
+      {libelle:"Attestation fiscale",fourni:false},{libelle:"Note méthodologique",fourni:false},
+      {libelle:"Budget prévisionnel",fourni:true},{libelle:"Références similaires",fourni:false},
+    ]},
+];
+
+/* ---------- État ---------- */
+const etat = { tentatives:0, derniereTentative:0, dossierSelectionne:null, appelSelectionne:null };
+
+/* ---------- Utilitaires ---------- */
+const fmtDate = v => v ? new Date(v).toLocaleString("fr-FR",{timeZone:"Africa/Porto-Novo",dateStyle:"medium",timeStyle:"short"}) : "—";
+const fmtJour = v => v ? new Date(v+"T12:00:00").toLocaleDateString("fr-FR",{timeZone:"Africa/Porto-Novo",dateStyle:"long"}) : "—";
+function aujourdhui(){
+  return new Date().toLocaleDateString("en-CA",{timeZone:"Africa/Porto-Novo"});
+}
+function echappe(s){ const d=document.createElement("div"); d.textContent=String(s); return d.innerHTML; }
+function badge(statut){ return '<span class="etiquette" style="'+(STATUT_CLASSE[statut]||"")+'">'+echappe(STATUT_LABEL[statut]||statut)+"</span>"; }
+function enRetard(d){ return d.echeance && d.echeance < aujourdhui() && !CLOS.includes(d.statut); }
+function serviceParId(id){ return SERVICES.find(s=>s.id===id) || null; }
+function go(vers){ location.hash = vers; }
+
+/* Navigation */
+function afficher(){
+  const cible = (location.hash || "#accueil").slice(1);
+  const vues = { accueil:vueAccueil, suivi:vueSuivi, admin:vueAdmin, safeprocure:vueSafeProcure };
+  document.querySelectorAll("nav a").forEach(a=>a.classList.toggle("actif",a.dataset.lien===cible));
+  const contenu = document.getElementById("contenu");
+  contenu.innerHTML = (vues[cible]||vueAccueil)();
+  if (cible==="admin" && etat.dossierSelectionne){ document.getElementById("zone-dossier").innerHTML = vueFicheDossier(etat.dossierSelectionne); }
+  if (cible==="admin"){ document.getElementById("zone-liste").innerHTML = vueListeDossiers(); }
+  if (cible==="safeprocure" && etat.appelSelectionne){ document.getElementById("zone-appel").innerHTML = vueAppel(etat.appelSelectionne); }
+  window.scrollTo(0,0);
+}
+window.addEventListener("hashchange", afficher);
+
+/* ---------- Vue : Accueil ---------- */
+function vueAccueil(){
+  return `
+  <p class="petit" style="text-transform:uppercase;letter-spacing:.05em;">TrackDossier – SafeProcure</p>
+  <h1>Chaque dossier mérite une trace</h1>
+  <p>Suivez vos dossiers administratifs et organisez vos pièces pour vos appels à projets
+     et marchés publics — pensé pour le Bénin (Cotonou, Abomey-Calavi, Porto-Novo).</p>
+
+  <section class="carte">
+    <h2 style="margin-top:0">Suivre mon dossier</h2>
+    <p class="petit">La consultation du statut d'un dossier est gratuite, sans compte ni paiement.</p>
+    <form onsubmit="event.preventDefault(); go('suivi');">
+      <label for="ref-accueil">Référence du dossier</label>
+      <input id="ref-accueil" class="champ" placeholder="Ex. TD-2026-00001">
+      <button class="btn" type="submit">Suivre</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Nos services</h2>
+    <div class="grille grille-3">
+      <article class="carte" style="margin-top:0"><h3 style="margin:0 0 .3rem;font-size:1rem">TrackDossier Admin</h3>
+        <p class="petit" style="margin:0">Enregistrez et suivez les dossiers de votre structure, avec un historique clair de chaque étape.</p></article>
+      <article class="carte" style="margin-top:0"><h3 style="margin:0 0 .3rem;font-size:1rem">TrackDossier Public</h3>
+        <p class="petit" style="margin:0">Déposant : consultez à tout moment le statut autorisé de votre dossier. Accès toujours gratuit.</p></article>
+      <article class="carte" style="margin-top:0"><h3 style="margin:0 0 .3rem;font-size:1rem">SafeProcure</h3>
+        <p class="petit" style="margin:0">PME et consultants : organisez vos pièces et vérifiez vos dossiers d'appels à projets et de marchés publics.</p></article>
+    </div>
+    <p class="petit">SafeProcure ne garantit ni éligibilité, ni conformité juridique, ni attribution.
+       Les résultats assistés par l'IA sont des suggestions à vérifier par un humain.
+       La plateforme ne remplace aucune plateforme officielle.</p>
+  </section>
+
+  <section>
+    <h2>Tarifs indicatifs</h2>
+    <div class="carte"><ul class="propre">
+      <li><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+        <span><strong>Consultation du statut d'un dossier</strong><br><span class="petit">Pour les déposants, via la référence et le jeton de suivi.</span></span>
+        <strong>Gratuit</strong></div></li>
+      <li><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+        <span><strong>Le Pass</strong><br><span class="petit">Facultatif. Il ne donne aucune priorité et ne remplace pas un récépissé officiel.</span></span>
+        <strong>500 FCFA</strong></div></li>
+    </ul></div>
+  </section>
+
+  <section>
+    <h2>Contact</h2>
+    <p>Email : [à compléter]<br>Téléphone : [à compléter]<br>Adresse : [à compléter]</p>
+  </section>
+
+  <p class="petit" style="border-top:1px solid var(--bord);padding-top:1rem;margin-top:2rem">
+    TrackDossier – SafeProcure ne remplace aucune plateforme officielle. Démonstration avec des données fictives.
+  </p>`;
+}
+
+/* ---------- Vue : Suivi public ---------- */
+function verifierLimite(){
+  const maintenantMs = Date.now();
+  if (maintenantMs - etat.derniereTentative > 15*60*1000){ etat.tentatives = 0; }
+  etat.derniereTentative = maintenantMs;
+  etat.tentatives++;
+  return etat.tentatives > 10;
+}
+
+function consulter(){
+  const reference = document.getElementById("suivi-ref").value.trim().slice(0,60);
+  const jeton = document.getElementById("suivi-jeton").value.trim().slice(0,100);
+  const zone = document.getElementById("suivi-resultat");
+  if (reference.length===0 || jeton.length<24){
+    zone.innerHTML = '<div class="alerte alerte-ambre">Paramètres invalides : la référence est requise et le jeton doit comporter au moins 24 caractères.</div>'; return;
+  }
+  if (verifierLimite()){
+    zone.innerHTML = '<div class="alerte alerte-rouge"><strong>Trop de tentatives.</strong> Réessayez dans quelques minutes. (Limite : 10 consultations / 15 minutes)</div>'; return;
+  }
+  const d = dossiers.find(x=>x.reference===reference && x.jeton===jeton);
+  if (!d){ zone.innerHTML = '<div class="alerte alerte-ambre">Dossier introuvable. Vérifiez la référence et le jeton.</div>'; return; }
+  const s = serviceParId(d.service);
+  zone.innerHTML = `
+    <div class="carte">
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+        <span class="mono" style="font-weight:700">${echappe(d.reference)}</span>${badge(d.statut)}
+      </div>
+      <p style="font-weight:600;margin:.5rem 0 0">${echappe(d.titre)}</p>
+      <p class="petit" style="margin:0">${echappe(d.type)}</p>
+      <p class="petit">Échéance : ${fmtJour(d.echeance)} — dernière mise à jour ${fmtDate(d.historique.at(-1)?.date || d.cree)}</p>
+      ${s ? `<div style="background:#f5f5f5;border-radius:.375rem;padding:.75rem;font-size:.9rem">
+        <strong>Service en charge : ${echappe(s.nom)}</strong><br>
+        ${s.contact_tel ? "Téléphone : "+echappe(s.contact_tel)+"<br>" : ""}
+        ${s.contact_email ? "Email : "+echappe(s.contact_email) : ""}
+      </div>` : ""}
+      <h3 style="font-size:1rem;margin:1rem 0 .3rem">Historique des statuts</h3>
+      <ol style="margin:0;padding-left:1.2rem;font-size:.9rem">
+        ${d.historique.map(h=>`<li><strong>${echappe(STATUT_LABEL[h.statut]||h.statut)}</strong> <span class="petit">— ${fmtDate(h.date)}</span></li>`).join("")}
+      </ol>
+      <p class="petit" style="margin-top:1rem">Les notes internes d'un dossier ne sont jamais affichées ici.</p>
+    </div>`;
+}
+
+function vueSuivi(){
+  return `
+  <h1>Suivi de dossier</h1>
+  <p class="petit">La consultation du statut est toujours gratuite, sans compte ni paiement.
+     Munissez-vous de la référence et du jeton figurant sur votre accusé de réception,
+     ou scannez le QR Code de l'accusé (en démonstration, saisissez-les ci-dessous).</p>
+  <div class="carte">
+    <label for="suivi-ref">Référence</label>
+    <input id="suivi-ref" class="champ" placeholder="Ex. TD-2026-00001" value="TD-2026-00001">
+    <label for="suivi-jeton">Jeton de suivi</label>
+    <input id="suivi-jeton" class="champ mono" placeholder="Jeton figurant sur l'accusé" value="jeton-fictif-demonstration-abcdef01">
+    <p class="petit" style="margin-top:.5rem">Pour la démonstration, les identifiants d'un dossier fictif sont préremplis. Remplacez-les pour tester le cas « introuvable ».</p>
+    <button class="btn" onclick="consulter()">Consulter le statut</button>
+    <div id="suivi-resultat"></div>
+  </div>
+  <p class="petit" style="margin-top:1.5rem">TrackDossier – SafeProcure ne remplace aucune plateforme officielle.</p>`;
+}
+
+/* ---------- Vue : Admin ---------- */
+let filtre = { q:"", statut:"", service:"", retard:false };
+
+function vueAdmin(){
+  return `
+  <h1>Espace structure <span class="petit">(session fictive : Agent test — ${echappe(STRUCTURE.nom)})</span></h1>
+  <div class="barre sans-impression">
+    <a class="btn" href="#admin" onclick="etat.dossierSelectionne=null; setTimeout(afficher,0)">Tableau de bord</a>
+    <button class="btn btn-second" onclick="basculerFormulaire()">Nouveau dossier</button>
+  </div>
+
+  <div id="zone-formulaire" class="carte sans-impression" style="display:none">
+    <h2 style="margin-top:0">Enregistrer un dossier</h2>
+    <p class="petit">Un identifiant, un jeton de suivi et un QR Code (aperçu simulé) seront générés automatiquement.</p>
+    <form onsubmit="return enregistrerDossier(event)">
+      <label for="f-titre">Titre du dossier</label><input id="f-titre" class="champ" required maxlength="200">
+      <label for="f-type">Type</label><input id="f-type" class="champ" required maxlength="100" placeholder="Ex. Demande d'attestation">
+      <div class="grille grille-2">
+        <div><label for="f-nom">Nom du déposant</label><input id="f-nom" class="champ" required maxlength="150"></div>
+        <div><label for="f-tel">Téléphone du déposant</label><input id="f-tel" class="champ" required maxlength="25" inputmode="tel"></div>
+      </div>
+      <div class="grille grille-2">
+        <div><label for="f-service">Service (facultatif)</label><select id="f-service" class="champ">
+          <option value="">— Aucun —</option>${SERVICES.map(s=>`<option value="${s.id}">${echappe(s.nom)}</option>`).join("")}
+        </select></div>
+        <div><label for="f-echeance">Échéance (facultatif)</label><input id="f-echeance" type="date" class="champ"></div>
+      </div>
+      <label for="f-notes">Notes internes (jamais visibles du public)</label>
+      <textarea id="f-notes" class="champ" rows="3" maxlength="2000"></textarea>
+      <fieldset style="border:1px solid var(--bord);border-radius:.375rem;margin-top:1rem">
+        <legend style="font-size:.875rem;font-weight:600;padding:0 .3rem">Inventaire des pièces</legend>
+        <div id="liste-pieces"></div>
+        <button type="button" class="btn btn-second" onclick="ajouterPiece()">Ajouter une pièce</button>
+      </fieldset>
+      <div id="erreur-form"></div>
+      <button class="btn" type="submit">Enregistrer le dossier</button>
+    </form>
+  </div>
+
+  <div class="carte sans-impression">
+    <form onsubmit="event.preventDefault(); appliquerFiltres();">
+      <div class="grille grille-2">
+        <div><label for="fl-q">Recherche</label><input id="fl-q" class="champ" placeholder="Référence, titre, déposant" value="${echappe(filtre.q)}"></div>
+        <div><label for="fl-statut">Statut</label><select id="fl-statut" class="champ">
+          <option value="">Tous</option>${STATUTS.map(s=>`<option value="${s}" ${filtre.statut===s?"selected":""}>${STATUT_LABEL[s]}</option>`).join("")}
+        </select></div>
+        <div><label for="fl-service">Service</label><select id="fl-service" class="champ">
+          <option value="">Tous</option>${SERVICES.map(s=>`<option value="${s.id}" ${filtre.service===s.id?"selected":""}>${echappe(s.nom)}</option>`).join("")}
+        </select></div>
+        <div style="display:flex;align-items:end"><label style="display:flex;gap:.4rem;align-items:center">
+          <input type="checkbox" id="fl-retard" ${filtre.retard?"checked":""}> En retard uniquement</label></div>
+      </div>
+      <button class="btn" type="submit">Filtrer</button>
+      <button class="btn btn-second" type="button" onclick="filtre={q:'',statut:'',service:'',retard:false}; afficher();">Réinitialiser</button>
+    </form>
+  </div>
+
+  <div id="zone-alerte-retard"></div>
+  <div id="zone-liste"></div>
+  <div id="zone-dossier"></div>
+  <div class="carte sans-impression">
+    <h2 style="margin-top:0">Journal d'audit</h2>
+    <table><thead><tr><th>Date</th><th>Action</th><th>Détail</th></tr></thead>
+    <tbody>${audit.slice().sort((a,b)=>a.date<b.date?1:-1).map(a=>
+      `<tr><td class="petit">${fmtDate(a.date)}</td><td>${echappe(a.action)}</td><td class="mono petit">${echappe(a.detail)}</td></tr>`).join("")}
+    </tbody></table>
+  </div>`;
+}
+
+function appliquerFiltres(){
+  filtre = { q:document.getElementById("fl-q").value.trim(),
+    statut:document.getElementById("fl-statut").value,
+    service:document.getElementById("fl-service").value,
+    retard:document.getElementById("fl-retard").checked };
+  document.getElementById("zone-liste").innerHTML = vueListeDossiers();
+}
+
+function listeFiltree(){
+  let l = dossiers.slice().sort((a,b)=>a.cree<b.cree?1:-1);
+  if (filtre.q){
+    const q = filtre.q.toLowerCase();
+    l = l.filter(d=>d.reference.toLowerCase().includes(q)||d.titre.toLowerCase().includes(q)||d.deposant_nom.toLowerCase().includes(q));
+  }
+  if (filtre.statut) l = l.filter(d=>d.statut===filtre.statut);
+  if (filtre.service) l = l.filter(d=>d.service===filtre.service);
+  if (filtre.retard) l = l.filter(enRetard);
+  return l;
+}
+
+function vueListeDossiers(){
+  const retardTotal = dossiers.filter(enRetard).length;
+  const alerte = retardTotal>0 ? `<div class="alerte alerte-rouge sans-impression" style="margin-top:1rem">
+    ${retardTotal} dossier${retardTotal>1?"s":""} en retard d'échéance.
+    <a href="#admin" onclick="filtre.retard=true; setTimeout(afficher,0)" style="text-decoration:underline;font-weight:600">Voir</a></div>` : "";
+  document.getElementById("zone-alerte-retard").innerHTML = alerte;
+  const l = listeFiltree();
+  if (l.length===0) return '<p class="petit" style="margin-top:1rem">Aucun dossier trouvé.</p>';
+  return `<ul class="propre" style="margin-top:1rem">${l.map(d=>{
+    const s = serviceParId(d.service);
+    return `<li>
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+        <div><a href="#admin" class="mono" style="font-weight:700;text-decoration:underline" onclick="ouvrirDossier('${d.id}')">${echappe(d.reference)}</a>
+          <div style="font-weight:600">${echappe(d.titre)}</div>
+          <div class="petit">Déposant : ${echappe(d.deposant_nom)}${s?" — "+echappe(s.nom):""}</div>
+          <div class="petit">Échéance : ${fmtJour(d.echeance)}</div></div>
+        <div>${badge(d.statut)}${enRetard(d)?'<br><span class="etiquette" style="background:#fee2e2;color:#991b1b;margin-top:.3rem">En retard</span>':""}</div>
+      </div></li>`;
+  }).join("")}</ul>`;
+}
+
+function ouvrirDossier(id){ etat.dossierSelectionne = id; setTimeout(afficher,0); }
+
+function basculerFormulaire(){
+  const z = document.getElementById("zone-formulaire");
+  z.style.display = z.style.display==="none" ? "block" : "none";
+  if (z.style.display==="block"){
+    document.getElementById("liste-pieces").innerHTML = "";
+    ajouterPiece();
+  }
+}
+function ajouterPiece(){
+  const z = document.getElementById("liste-pieces");
+  const i = z.children.length;
+  const div = document.createElement("div");
+  div.style.cssText = "border:1px solid var(--bord);border-radius:.375rem;padding:.5rem;margin-top:.5rem";
+  div.innerHTML = `
+    <label style="margin-top:0">Pièce ${i+1}</label>
+    <input class="champ piece-lib" maxlength="200" placeholder="Libellé de la pièce">
+    <input class="champ piece-obs" maxlength="500" placeholder="Observation (facultatif)">
+    <label style="display:flex;gap:.4rem;align-items:center"><input type="checkbox" class="piece-fournie"> Pièce fournie</label>
+    ${i>0?'<button type="button" class="petit" style="color:#991b1b;background:none;border:0;text-decoration:underline;cursor:pointer" onclick="this.parentElement.remove()">Retirer cette pièce</button>':''}`;
+  z.appendChild(div);
+}
+
+function enregistrerDossier(e){
+  e.preventDefault();
+  const titre=document.getElementById("f-titre").value.trim(),
+        type=document.getElementById("f-type").value.trim(),
+        nom=document.getElementById("f-nom").value.trim(),
+        tel=document.getElementById("f-tel").value.trim();
+  if (titre.length<3||type.length<2||nom.length<2||tel.length<6||!/^[0-9 +\-]+$/.test(tel)){
+    document.getElementById("erreur-form").innerHTML='<div class="alerte alerte-rouge">Données invalides : vérifiez les champs (téléphone : chiffres, espaces, + ou -).</div>'; return false;
+  }
+  const pieces=[...document.querySelectorAll("#liste-pieces > div")]
+    .map(d=>({libelle:d.querySelector(".piece-lib").value.trim(),
+              fournie:d.querySelector(".piece-fournie").checked,
+              observation:d.querySelector(".piece-obs").value.trim()}))
+    .filter(p=>p.libelle.length>0);
+  const d = { id:"d"+maintenant(), reference:nouvelleReference(), jeton:nouveauJeton(),
+    titre, type, deposant_nom:nom, deposant_tel:tel,
+    statut:"recu", service:document.getElementById("f-service").value||null,
+    echeance:document.getElementById("f-echeance").value||null,
+    notes_internes:document.getElementById("f-notes").value.trim()||null,
+    pieces, historique:[{statut:"recu",date:maintenant()}], transmissions:[], cree:maintenant() };
+  dossiers.push(d);
+  audit.push({date:maintenant(), action:"creation_dossier", detail:d.reference});
+  etat.dossierSelectionne = null;
+  filtre = {q:"",statut:"",service:"",retard:false};
+  afficher();
+  ouvrirRecu(d.id);
+  return false;
+}
+
+function changerStatut(id){
+  const select = document.getElementById("st-" + id);
+  const commentaire = (document.getElementById("sc-" + id)||{value:""}).value.trim();
+  const d = dossiers.find(x=>x.id===id);
+  if (!d || !STATUTS.includes(select.value)) return;
+  if (select.value===d.statut) return;
+  d.historique.push({statut:select.value, date:maintenant()});
+  d.statut = select.value;
+  audit.push({date:maintenant(), action:"changement_statut", detail:d.reference+" → "+select.value});
+  afficher();
+}
+function transmettre(id){
+  const cible = document.getElementById("tr-" + id).value;
+  const note = (document.getElementById("tn-" + id)||{value:""}).value.trim();
+  const d = dossiers.find(x=>x.id===id);
+  if (!d || !cible) { alert("Choisissez un service destinataire."); return; }
+  if (CLOS.includes(d.statut)) { alert("Dossier clôturé : transmission impossible."); return; }
+  if (d.service===cible) { alert("Le dossier est déjà dans ce service."); return; }
+  d.transmissions.push({source:d.service, cible, note, date:maintenant()});
+  d.historique.push({statut:"transmis", date:maintenant()});
+  d.statut = "transmis"; d.service = cible;
+  audit.push({date:maintenant(), action:"transmission", detail:d.reference+" → "+serviceParId(cible).nom});
+  afficher();
+}
+
+function vueFicheDossier(id){
+  const d = dossiers.find(x=>x.id===id);
+  if (!d) return "";
+  const s = serviceParId(d.service);
+  return `
+  <div class="carte">
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:.5rem">
+      <span class="mono" style="font-weight:700;font-size:1.1rem">${echappe(d.reference)}</span>${badge(d.statut)}
+    </div>
+    <p style="font-weight:600;margin:.5rem 0 0">${echappe(d.titre)}</p>
+    <p class="petit" style="margin:0">${echappe(d.type)} — Service : ${s?echappe(s.nom):"—"}</p>
+    <p class="petit">Jeton (à remettre au déposant) : <span class="mono">${echappe(d.jeton)}</span><br>
+       Échéance : ${fmtJour(d.echeance)} — enregistré le ${fmtDate(d.cree)}</p>
+    <div class="sans-impression"><a class="btn btn-second" href="#admin" onclick="ouvrirRecu('${d.id}'); return false;">Accusé de réception (QR Code)</a></div>
+  </div>
+  <div class="carte">
+    <h2 style="margin-top:0">Inventaire des pièces</h2>
+    ${d.pieces.length===0 ? '<p class="petit">Aucune pièce.</p>' :
+      `<table><thead><tr><th>Pièce</th><th>Fournie</th><th>Observation</th></tr></thead><tbody>
+      ${d.pieces.map(p=>`<tr><td>${echappe(p.libelle)}</td>
+        <td style="color:${p.fournie?"#166534":"#92400e"}">${p.fournie?"Oui":"Non"}</td>
+        <td>${echappe(p.observation)||"—"}</td></tr>`).join("")}</tbody></table>`}
+  </div>
+  ${d.notes_internes ? `<div class="carte"><h2 style="margin-top:0">Notes internes</h2>
+    <p class="petit">Jamais visibles du public.</p><p>${echappe(d.notes_internes)}</p></div>` : ""}
+  <div class="carte sans-impression">
+    <h2 style="margin-top:0">Changer le statut</h2>
+    <label for="st-${d.id}" style="margin-top:0">Nouveau statut</label>
+    <select id="st-${d.id}" class="champ">${STATUTS.map(x=>`<option value="${x}" ${d.statut===x?"selected":""}>${STATUT_LABEL[x]}</option>`).join("")}</select>
+    <label for="sc-${d.id}">Commentaire interne (facultatif)</label>
+    <input id="sc-${d.id}" class="champ" maxlength="500">
+    <button class="btn" onclick="changerStatut('${d.id}')">Mettre à jour</button>
+  </div>
+  <div class="carte sans-impression">
+    <h2 style="margin-top:0">Transmettre à un service</h2>
+    ${CLOS.includes(d.statut) ? '<p class="petit">Dossier clôturé : transmission impossible.</p>' :
+      `<label for="tr-${d.id}" style="margin-top:0">Service destinataire</label>
+      <select id="tr-${d.id}" class="champ"><option value="">— Choisir —</option>
+      ${SERVICES.filter(x=>x.id!==d.service).map(x=>`<option value="${x.id}">${echappe(x.nom)}</option>`).join("")}</select>
+      <label for="tn-${d.id}">Note (facultatif)</label><input id="tn-${d.id}" class="champ" maxlength="500">
+      <button class="btn btn-second" onclick="transmettre('${d.id}')">Transmettre</button>`}
+  </div>
+  <div class="carte">
+    <h2 style="margin-top:0">Historique des statuts</h2>
+    <ol style="margin:0;padding-left:1.2rem;font-size:.9rem">
+      ${d.historique.slice().reverse().map(h=>`<li><strong>${echappe(STATUT_LABEL[h.statut]||h.statut)}</strong> <span class="petit">— ${fmtDate(h.date)}</span></li>`).join("")}
+    </ol>
+  </div>
+  <div class="carte">
+    <h2 style="margin-top:0">Transmissions</h2>
+    ${d.transmissions.length===0 ? '<p class="petit">Aucune transmission.</p>' :
+      `<ul class="propre">${d.transmissions.slice().reverse().map(t=>
+        `<li>${echappe(serviceParId(t.source)?.nom||"—")} → ${echappe(serviceParId(t.cible)?.nom||"—")}
+          <span class="petit">— ${fmtDate(t.date)}</span>${t.note?`<div class="petit">${echappe(t.note)}</div>`:""}</li>`).join("")}</ul>`}
+  </div>
+  <div class="sans-impression"><a class="btn btn-second" href="#admin" onclick="etat.dossierSelectionne=null; setTimeout(afficher,0); return false;">← Retour au tableau de bord</a></div>`;
+}
+
+/* ---------- Accusé de réception + QR simulé ---------- */
+/* QR : aperçu visuel simulé (matrice pseudo-aléatoire déterministe).
+   En production, le QR réel est généré côté serveur avec la librairie « qrcode ». */
+function dessinerQr(canvas, texte){
+  const n = 25, ctx = canvas.getContext("2d");
+  canvas.width = n*4; canvas.height = n*4;
+  ctx.fillStyle = "#fff"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle = "#171717";
+  let graine = 0; for (const c of texte) graine = (graine*31 + c.charCodeAt(0)) >>> 0;
+  function alea(){ graine = (graine*1103515245 + 12345) >>> 0; return graine/4294967296; }
+  for (let y=0;y<n;y++) for (let x=0;x<n;x++){
+    if (alea()<0.45) ctx.fillRect(x*4,y*4,4,4);
+  }
+  function oeil(cx,cy){
+    ctx.fillStyle="#fff"; ctx.fillRect(cx*4-8,cy*4-8,28,28);
+    ctx.fillStyle="#171717";
+    ctx.fillRect(cx*4-8,cy*4-8,28,4); ctx.fillRect(cx*4-8,cy*4+16,28,4);
+    ctx.fillRect(cx*4-8,cy*4-8,4,28); ctx.fillRect(cx*4+16,cy*4-8,4,28);
+    ctx.fillRect(cx*4,cy*4,12,12);
+  }
+  oeil(3,3); oeil(n-4,3); oeil(3,n-4);
+}
+
+function ouvrirRecu(id){
+  const d = dossiers.find(x=>x.id===id);
+  if (!d) return;
+  const s = serviceParId(d.service);
+  const lien = "https://trackdossier-demo.local/suivi?reference="+encodeURIComponent(d.reference)+"&jeton="+encodeURIComponent(d.jeton);
+  document.getElementById("contenu").innerHTML = `
+  <div class="sans-impression" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-top:1rem">
+    <a href="#admin" class="petit" onclick="ouvrirDossier('${d.id}'); return false;">← Fiche du dossier</a>
+    <button class="btn" onclick="window.print()">Imprimer l'accusé</button>
+  </div>
+  <article class="carte" style="margin-top:1rem">
+    <p class="petit" style="text-transform:uppercase;letter-spacing:.05em;font-weight:600">${echappe(STRUCTURE.nom)}</p>
+    <h1 style="margin:.2rem 0">Accusé de réception</h1>
+    <p class="petit" style="margin-top:0">TrackDossier – SafeProcure</p>
+    <table><tbody>
+      <tr><td class="petit">Référence</td><td class="mono" style="font-weight:700">${echappe(d.reference)}</td></tr>
+      <tr><td class="petit">Date d'enregistrement</td><td>${fmtDate(d.cree)}</td></tr>
+      <tr><td class="petit">Déposant</td><td>${echappe(d.deposant_nom)} — ${echappe(d.deposant_tel)}</td></tr>
+      <tr><td class="petit">Objet</td><td>${echappe(d.titre)}</td></tr>
+      <tr><td class="petit">Type</td><td>${echappe(d.type)}</td></tr>
+      <tr><td class="petit">Service</td><td>${s?echappe(s.nom):"—"}</td></tr>
+      <tr><td class="petit">Échéance</td><td>${fmtJour(d.echeance)}</td></tr>
+      <tr><td class="petit">Statut actuel</td><td>${STATUT_LABEL[d.statut]}</td></tr>
+      <tr><td class="petit">Jeton de suivi (confidentiel)</td><td class="mono" style="font-size:.75rem;word-break:break-all">${echappe(d.jeton)}</td></tr>
+    </tbody></table>
+    <h2 style="font-size:1rem;margin:1rem 0 .3rem">Pièces déclarées</h2>
+    ${d.pieces.length===0 ? '<p class="petit">Aucune pièce déclarée.</p>' :
+      `<table><thead><tr><th>Pièce</th><th>Fournie</th><th>Observation</th></tr></thead><tbody>
+      ${d.pieces.map(p=>`<tr><td>${echappe(p.libelle)}</td><td>${p.fournie?"Oui":"Non"}</td><td>${echappe(p.observation)||"—"}</td></tr>`).join("")}
+      </tbody></table>`}
+    <div style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap;margin-top:1rem">
+      <canvas class="qr" aria-label="QR Code de suivi (aperçu simulé)" id="qr-canvas"></canvas>
+      <div class="petit"><strong>Suivre ce dossier en ligne (gratuit)</strong><br>
+        <span class="mono" style="word-break:break-all">${echappe(lien.replace("https://trackdossier-demo.local","(démo)"))}</span><br>
+        <em>QR Code : aperçu simulé — en production, il encode le lien réel de suivi.</em></div>
+    </div>
+    <p style="border:1px solid #737373;background:#f5f5f5;border-radius:.375rem;padding:.75rem;font-size:.9rem;font-weight:600;margin-top:1.5rem">
+      Cet accusé de réception ne remplace pas un récépissé officiel sauf autorisation de la structure.</p>
+    <p class="petit">La consultation du statut en ligne est gratuite. Le Pass (500 FCFA) est facultatif :
+       il ne donne aucune priorité et ne remplace pas un récépissé officiel.
+       TrackDossier – SafeProcure ne remplace aucune plateforme officielle.</p>
+  </article>`;
+  dessinerQr(document.getElementById("qr-canvas"), lien);
+  window.scrollTo(0,0);
+}
+
+/* ---------- Vue : SafeProcure ---------- */
+function vueSafeProcure(){
+  return `
+  <h1>SafeProcure</h1>
+  <p class="petit">PME et consultants : organisez vos pièces et vérifiez vos dossiers d'appels à projets
+     et de marchés publics. Données fictives de démonstration.</p>
+  <div class="alerte alerte-ambre">SafeProcure ne garantit ni éligibilité, ni conformité juridique, ni attribution.
+     Les résultats ci-dessous sont des <strong>suggestions à vérifier par un humain</strong>.</div>
+  <div class="carte">
+    <h2 style="margin-top:0">Mes dossiers d'appels à projets</h2>
+    <ul class="propre">${appels.map(a=>{
+      const faits = a.pieces.filter(p=>p.fourni).length;
+      return `<li><a href="#safeprocure" style="font-weight:600;text-decoration:underline" onclick="etat.appelSelectionne='${a.id}'; setTimeout(afficher,0)">${echappe(a.intitule)}</a>
+        <div class="petit">Échéance : ${fmtJour(a.echeance)} — ${faits}/${a.pieces.length} pièces prêtes ${faits===a.pieces.length?"✓":""}</div></li>`;
+    }).join("")}</ul>
+  </div>
+  <div id="zone-appel"></div>`;
+}
+
+function vueAppel(id){
+  const a = appels.find(x=>x.id===id);
+  if (!a) return "";
+  const manquantes = a.pieces.filter(p=>!p.fourni);
+  const suggestions = [];
+  if (manquantes.length>0) suggestions.push(`${manquantes.length} pièce(s) manquante(s) : ${manquantes.map(p=>p.libelle).join(", ")}.`);
+  if (a.echeance && a.echeance < aujourdhui()) suggestions.push("L'échéance de cet appel est passée : vérifiez s'il est toujours ouvert auprès de la source officielle.");
+  if (a.pieces.some(p=>p.fourni && p.libelle.toLowerCase().includes("attestation"))) suggestions.push("Une attestation est présente : vérifiez sa date de délivrance et sa validité auprès de l'émetteur.");
+  return `
+  <div class="carte">
+    <h2 style="margin-top:0">${echappe(a.intitule)}</h2>
+    <p class="petit">Échéance : ${fmtJour(a.echeance)}</p>
+    <table><thead><tr><th>Pièce demandée</th><th>Prête</th><th>Action</th></tr></thead><tbody>
+      ${a.pieces.map((p,i)=>`<tr>
+        <td>${echappe(p.libelle)}</td>
+        <td style="color:${p.fourni?"#166534":"#92400e"}">${p.fourni?"Oui":"Non"}</td>
+        <td><button class="btn btn-second" style="padding:.2rem .6rem;margin:0" onclick="basculerPieceAppel('${a.id}',${i})">${p.fourni?"Marquer manquante":"Marquer prête"}</button></td>
+      </tr>`).join("")}
+    </tbody></table>
+    <h2 style="font-size:1rem">Vérification (suggestions — à vérifier par un humain)</h2>
+    <ul style="font-size:.9rem">${suggestions.length===0
+      ? '<li>Aucune suggestion : toutes les pièces déclarées prêtes. La complétude ne vaut pas conformité : faites relire votre dossier.</li>'
+      : suggestions.map(s=>`<li>${echappe(s)}</li>`).join("")}</ul>
+    <p class="petit">Aucune garantie d'éligibilité ou d'attribution ne découle de cette vérification.</p>
+    <a class="btn btn-second" href="#safeprocure" onclick="etat.appelSelectionne=null; setTimeout(afficher,0); return false;">← Retour</a>
+  </div>`;
+}
+function basculerPieceAppel(id, i){
+  const a = appels.find(x=>x.id===id); if (!a) return;
+  a.pieces[i].fourni = !a.pieces[i].fourni;
+  document.getElementById("zone-appel").innerHTML = vueAppel(id);
+}
+
+/* ---------- Démarrage ---------- */
+afficher();
+</script>
+</body>
+</html>
